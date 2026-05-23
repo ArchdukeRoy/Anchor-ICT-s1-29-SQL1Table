@@ -33,6 +33,7 @@ from backend.db.db import (
     get_saved_graphs,
     get_tone_over_time,
     rate_graph,
+    run_safe_query,
     save_graph,
     update_graph_visibility,
 )
@@ -326,14 +327,21 @@ def graph_ratings(graph_id: int) -> dict:
 @app.post("/query", tags=["LLM"])
 def llm_query(body: LLMQueryRequest) -> dict:
     """
-    Accept a plain-English query, forward it to the local Ollama LLM,
-    and return a structured JSON intent object plus the resolved signal data.
+    Accept a plain-English query, ask the LLM to generate a SQL query and
+    chart spec, execute the SQL against the events table, and return the
+    results with the chart spec so the frontend can render the graph.
 
-    The LLM returns:
-        { "chart_type": "line", "signal": "event_volume", "params": { "period_type": "daily" } }
-
-    The routing layer reads the intent and fetches the matching signal.
-    Returns an error message if the LLM is unavailable or the query is empty.
+    Response shape:
+        {
+            "query":      <original user query>,
+            "event_name": <event name>,
+            "sql":        <generated SELECT statement>,
+            "chart_type": "line" | "bar" | "scatter" | "table",
+            "x_column":   <column name for x-axis>,
+            "y_column":   <column name for y-axis>,
+            "title":      <chart title>,
+            "data":       [ { col: val, ... }, ... ]
+        }
     """
     query = body.query.strip()
     if not query:
@@ -342,61 +350,37 @@ def llm_query(body: LLMQueryRequest) -> dict:
     event_name = body.event_name or DEFAULT_EVENT
     _validate_event(event_name)
 
-    # LLM call — Tze Shen Ng's responsibility; placeholder returns an error
-    # until the Ollama integration is wired in.
     try:
-        intent = _call_llm(query)
-    except Exception as e:
+        spec = call_llm(query)
+    except (ConnectionError, ValueError) as e:
         logger.error(f"[llm] LLM call failed: {e}")
-        raise HTTPException(
-            status_code=503,
-            detail="LLM service unavailable. Please try again shortly.",
-        )
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        logger.error(f"[llm] Unexpected LLM error: {e}")
+        raise HTTPException(status_code=503, detail="LLM service unavailable. Please try again shortly.")
 
     try:
-        data = _resolve_intent(intent, event_name)
-    except KeyError as e:
-        raise HTTPException(status_code=400, detail=f"Unknown signal in LLM intent: {e}")
+        data = run_safe_query(spec["sql"])
+    except Exception as e:
+        logger.error(f"[query] SQL execution failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
+
+    # Normalise to always return y_columns as an array so the frontend has one shape to handle.
+    if "y_columns" in spec:
+        y_columns = spec["y_columns"]
+    else:
+        y_columns = [spec["y_column"]]
 
     return {
         "query":      query,
         "event_name": event_name,
-        "intent":     intent,
+        "sql":        spec["sql"],
+        "chart_type": spec["chart_type"],
+        "x_column":   spec["x_column"],
+        "y_columns":  y_columns,
+        "title":      spec["title"],
         "data":       data,
     }
-
-
-def _call_llm(query: str) -> dict:
-    """
-    Delegate to backend.llm.llm.call_llm().
-    All LLM logic lives in backend/llm/llm.py — edit that file, not this one.
-    """
-    return call_llm(query)
-
-
-def _resolve_intent(intent: dict, event_name: str) -> list | dict:
-    """
-    Read the LLM intent object and return the matching signal data from db.py.
-    Raises KeyError if the signal name is unrecognised.
-    """
-    signal = intent.get("signal", "")
-    params = intent.get("params", {})
-
-    signal_map = {
-        "event_volume":         lambda: get_event_volume(event_name, **params),
-        "event_type":           lambda: get_event_type(event_name),
-        "actor_frequency":      lambda: get_actor_frequency(event_name, **params),
-        "location_frequency":   lambda: get_location_frequency(event_name, **params),
-        "tone_over_time":       lambda: get_tone_over_time(event_name, **params),
-        "media_attention":      lambda: get_media_attention(event_name, **params),
-        "actor_location_graph": lambda: get_actor_location_graph(event_name, **params),
-        "recent_events":        lambda: get_recent_events(event_name, **params),
-    }
-
-    if signal not in signal_map:
-        raise KeyError(signal)
-
-    return signal_map[signal]()
 
 
 # ---------------------------------------------------------------------------

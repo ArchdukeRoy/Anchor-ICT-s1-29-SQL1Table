@@ -1,28 +1,18 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ArrowUp, Bot, ChevronUp, Sparkles, User2 } from 'lucide-react'
-import QueryResultChart, { getAxisLabels } from '@/components/charts/QueryResultChart'
+import QueryResultChart from '@/components/charts/QueryResultChart'
 
 type MessageRole = 'assistant' | 'user'
-
-interface QueryIntent {
-  chart_type: string
-  signal:
-    | 'event_volume'
-    | 'event_type'
-    | 'actor_frequency'
-    | 'location_frequency'
-    | 'tone_over_time'
-    | 'media_attention'
-    | 'actor_location_graph'
-    | 'recent_events'
-  params: Record<string, unknown>
-}
 
 interface QueryResponse {
   query: string
   event_name: string
-  intent: QueryIntent
-  data: unknown
+  sql: string
+  chart_type: string
+  x_column: string
+  y_columns: string[]
+  title: string
+  data: Record<string, unknown>[]
 }
 
 interface ChatMessage {
@@ -36,12 +26,13 @@ interface ChatMessage {
 const EVENT_NAME = 'sudan_2023'
 
 const starterPrompts = [
-  'Show weekly conflict event volume.',
-  'Which actors were most active?',
-  'Which locations saw the most conflict events?',
-  'What event types are most common?',
-  'Show media attention over time.',
-  'Show average conflict tone over time.',
+  { label: 'line',         prompt: 'How has the number of events changed week by week?' },
+  { label: 'multi-line',   prompt: 'How does media attention compare to event count over time?' },
+  { label: 'bar',          prompt: 'Which actors have been most active overall?' },
+  { label: 'grouped-bar',  prompt: 'Which event types dominate in Khartoum compared to Darfur?' },
+  { label: 'stacked-area', prompt: 'What share of events each month were violent?' },
+  { label: 'scatter',      prompt: 'Which actors are both highly active and highly hostile?' },
+  { label: 'table',        prompt: 'Show me the most recent events.' },
 ]
 
 async function submitQuery(promptText: string): Promise<QueryResponse> {
@@ -67,14 +58,6 @@ async function submitQuery(promptText: string): Promise<QueryResponse> {
   }
 
   return response.json() as Promise<QueryResponse>
-}
-
-// converts the intent params object into a readable string for the response footer
-// e.g. { period_type: "weekly" } -> "period_type: weekly"
-function formatParams(params: Record<string, unknown>): string {
-  const entries = Object.entries(params)
-  if (entries.length === 0) return 'none'
-  return entries.map(([k, v]) => `${k}: ${v}`).join(', ')
 }
 
 function MessageBubble({ message }: { message: ChatMessage }) {
@@ -103,34 +86,34 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 
         {isAssistant && message.result && (
           <>
-            <QueryResultChart intent={message.result.intent} data={message.result.data} />
+            <QueryResultChart
+              chartType={message.result.chart_type}
+              xColumn={message.result.x_column}
+              yColumns={message.result.y_columns}
+              title={message.result.title}
+              data={message.result.data}
+            />
 
-            {/* response metadata footer — shows the signal, params, axis labels, and LLM response time */}
-            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-gray-100 pt-3 text-xs text-gray-400">
-              {/* signal name used to fetch the data from the database */}
-              <span>
-                <span className="font-medium text-gray-500">Signal:</span> {message.result.intent.signal}
-              </span>
-              {/* query parameters passed to the signal endpoint */}
-              <span>
-                <span className="font-medium text-gray-500">Params:</span> {formatParams(message.result.intent.params)}
-              </span>
-              {/* x and y axis labels for the chart — null for table-based signals */}
-              {(() => {
-                const axes = getAxisLabels(message.result.intent.signal)
-                return axes ? (
-                  <>
-                    <span><span className="font-medium text-gray-500">X:</span> {axes.x}</span>
-                    <span><span className="font-medium text-gray-500">Y:</span> {axes.y}</span>
-                  </>
-                ) : null
-              })()}
-              {/* total round-trip time from query submission to response received */}
-              {message.duration !== undefined && (
+            <div className="mt-3 space-y-2 border-t border-gray-100 pt-3 text-xs text-gray-400">
+              <div className="rounded-md bg-gray-100 px-3 py-2 font-mono text-gray-600 break-all">
+                {message.result.sql}
+              </div>
+              <div className="flex flex-wrap gap-x-6 gap-y-1">
                 <span>
-                  <span className="font-medium text-gray-500">Response time:</span> {message.duration.toFixed(2)}s
+                  <span className="font-medium text-gray-500">Chart:</span> {message.result.chart_type}
                 </span>
-              )}
+                <span>
+                  <span className="font-medium text-gray-500">X:</span> {message.result.x_column}
+                </span>
+                <span>
+                  <span className="font-medium text-gray-500">Y:</span> {message.result.y_columns.join(', ')}
+                </span>
+                {message.duration !== undefined && (
+                  <span>
+                    <span className="font-medium text-gray-500">Response time:</span> {message.duration.toFixed(2)}s
+                  </span>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -264,14 +247,15 @@ export default function InsightsPage() {
             </p>
 
             <div className="mt-10 grid w-full gap-3 text-left sm:grid-cols-2">
-              {starterPrompts.map((prompt) => (
+              {starterPrompts.map(({ label, prompt }) => (
                 <button
                   key={prompt}
                   type="button"
                   onClick={() => void submitPrompt(prompt)}
-                  className="rounded-[24px] bg-white/90 px-5 py-4 text-sm font-medium text-gray-700 shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:bg-white hover:shadow-md"
+                  className="rounded-[24px] bg-white/90 px-5 py-4 text-left shadow-sm ring-1 ring-gray-200 transition hover:-translate-y-0.5 hover:bg-white hover:shadow-md"
                 >
-                  {prompt}
+                  <span className="mb-1 block text-[10px] font-semibold uppercase tracking-widest text-brand-500">{label}</span>
+                  <span className="text-sm font-medium text-gray-700">{prompt}</span>
                 </button>
               ))}
             </div>
@@ -295,13 +279,14 @@ export default function InsightsPage() {
             {/* drop-up prompt menu — only shown after the first message */}
             {messages.length > 0 && dropupOpen && (
               <div className="absolute bottom-full left-0 mb-2 w-full rounded-[20px] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.12)] ring-1 ring-gray-200 overflow-hidden">
-                {starterPrompts.map((prompt) => (
+                {starterPrompts.map(({ label, prompt }) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => handleDropupSelect(prompt)}
                     className="w-full px-5 py-3 text-left text-sm text-gray-700 transition hover:bg-gray-50"
                   >
+                    <span className="mr-2 text-[10px] font-semibold uppercase tracking-widest text-brand-500">{label}</span>
                     {prompt}
                   </button>
                 ))}

@@ -554,6 +554,23 @@ def rate_graph(
         conn.close()
 
 
+def run_safe_query(sql: str, db_path: str = DB_PATH) -> list[dict]:
+    """
+    Execute a validated SELECT query and return results as a list of dicts.
+    Results are capped at 500 rows via a subquery wrapper.
+
+    Caller is responsible for validating the SQL is safe (see llm._validate_spec).
+    This function adds the row cap as a secondary safeguard.
+    """
+    capped = f"SELECT * FROM ({sql}) LIMIT 500"
+    conn = _connect(db_path)
+    try:
+        cur = conn.execute(capped)
+        return [dict(row) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
 def get_graph_ratings(
     saved_graph_id: int,
     db_path: str = DB_PATH,

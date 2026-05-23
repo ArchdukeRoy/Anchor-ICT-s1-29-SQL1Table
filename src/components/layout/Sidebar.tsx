@@ -14,7 +14,7 @@ export default function Sidebar() {
     <aside className="flex w-64 flex-col border-r border-gray-200 bg-white">
       <div className="flex h-16 items-center gap-2 border-b border-gray-200 px-6">
         <div className="h-7 w-7 rounded-lg bg-brand-600" />
-        <span className="text-lg font-bold tracking-tight text-gray-900">Anchor</span>
+        <span className="text-lg font-bold tracking-tight text-gray-900">Anchor-NoSignals</span>
       </div>
 
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
