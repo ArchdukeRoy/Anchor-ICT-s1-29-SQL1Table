@@ -18,6 +18,7 @@ from pydantic import BaseModel
 # ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
+from backend.chart_renderer import render_chart
 from backend.config.event_config import DEFAULT_EVENT, list_events
 from backend.db.db import (
     delete_graph,
@@ -328,19 +329,14 @@ def graph_ratings(graph_id: int) -> dict:
 def llm_query(body: LLMQueryRequest) -> dict:
     """
     Accept a plain-English query, ask the LLM to generate a SQL query and
-    chart spec, execute the SQL against the events table, and return the
-    results with the chart spec so the frontend can render the graph.
+    chart spec, execute the SQL, render a PNG chart, and return the image.
 
     Response shape:
         {
             "query":      <original user query>,
             "event_name": <event name>,
-            "sql":        <generated SELECT statement>,
-            "chart_type": "line" | "bar" | "scatter" | "table",
-            "x_column":   <column name for x-axis>,
-            "y_column":   <column name for y-axis>,
-            "title":      <chart title>,
-            "data":       [ { col: val, ... }, ... ]
+            "intent":     { sql, chart_type, x_column, y_column, title },
+            "image":      <base64-encoded PNG string>
         }
     """
     query = body.query.strip()
@@ -365,22 +361,46 @@ def llm_query(body: LLMQueryRequest) -> dict:
         logger.error(f"[query] SQL execution failed: {e}")
         raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
 
-    # Normalise to always return y_columns as an array so the frontend has one shape to handle.
-    if "y_columns" in spec:
-        y_columns = spec["y_columns"]
-    else:
-        y_columns = [spec["y_column"]]
+    image = render_chart(
+        rows=data,
+        chart_type=spec["chart_type"],
+        x_column=spec["x_column"],
+        title=spec["title"],
+        y_column=spec.get("y_column", ""),
+        y_columns=spec.get("y_columns"),
+    )
 
     return {
         "query":      query,
         "event_name": event_name,
-        "sql":        spec["sql"],
-        "chart_type": spec["chart_type"],
-        "x_column":   spec["x_column"],
-        "y_columns":  y_columns,
-        "title":      spec["title"],
-        "data":       data,
+        "intent":     spec,
+        "image":      image,
     }
+
+
+# ---------------------------------------------------------------------------
+# Dashboard chart image endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/signals/{event_name}/event-volume/chart", tags=["Charts"])
+def event_volume_chart(
+    event_name: str,
+    period_type: str = Query(default="daily", pattern="^(daily|weekly)$"),
+) -> dict:
+    """Return a matplotlib PNG of event volume over time as a base64 string."""
+    _validate_event(event_name)
+    rows = get_event_volume(event_name, period_type=period_type)
+    image = render_chart(rows, "line", "period", "event_count", f"Event Volume ({period_type})")
+    return {"image": image}
+
+
+@app.get("/signals/{event_name}/event-type/chart", tags=["Charts"])
+def event_type_chart(event_name: str) -> dict:
+    """Return a matplotlib PNG of event counts by CAMEO type as a base64 string."""
+    _validate_event(event_name)
+    rows = get_event_type(event_name)
+    image = render_chart(rows, "bar", "cameo_description", "event_count", "Events by Type")
+    return {"image": image}
 
 
 # ---------------------------------------------------------------------------

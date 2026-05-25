@@ -4,15 +4,20 @@ import QueryResultChart from '@/components/charts/QueryResultChart'
 
 type MessageRole = 'assistant' | 'user'
 
-interface QueryResponse {
-  query: string
-  event_name: string
+interface ChartIntent {
   sql: string
   chart_type: string
   x_column: string
-  y_columns: string[]
+  y_column?: string
+  y_columns?: string[]
   title: string
-  data: Record<string, unknown>[]
+}
+
+interface QueryResponse {
+  query: string
+  event_name: string
+  intent: ChartIntent
+  image: string
 }
 
 interface ChatMessage {
@@ -35,8 +40,6 @@ const starterPrompts = [
   { label: 'table',        prompt: 'Show me the most recent events.' },
 ]
 
-// Sends the plain-English prompt to the backend, which passes it to the local
-// LLM, gets back a SQL+chart spec, executes the SQL, and returns data + spec.
 async function submitQuery(promptText: string): Promise<QueryResponse> {
   const response = await fetch('/query', {
     method: 'POST',
@@ -64,12 +67,10 @@ async function submitQuery(promptText: string): Promise<QueryResponse> {
 
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isAssistant = message.role === 'assistant'
-  // expand the bubble to full width when it contains a chart
   const hasChart = isAssistant && Boolean(message.result)
 
   return (
     <div className={`flex gap-4 ${isAssistant ? 'justify-start' : 'justify-end'}`}>
-      {/* AI avatar — only shown on assistant messages */}
       {isAssistant && (
         <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-white shadow-sm">
           <Bot className="h-5 w-5" />
@@ -86,30 +87,27 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         </p>
         {message.content && <div className="whitespace-pre-wrap">{message.content}</div>}
 
-        {/* Render the chart and metadata returned by the LLM+SQL pipeline */}
         {isAssistant && message.result && (
           <>
             <QueryResultChart
-              chartType={message.result.chart_type}
-              xColumn={message.result.x_column}
-              yColumns={message.result.y_columns}
-              title={message.result.title}
-              data={message.result.data}
+              image={message.result.image}
+              title={message.result.intent.title}
             />
 
             <div className="mt-3 space-y-2 border-t border-gray-100 pt-3 text-xs text-gray-400">
               <div className="rounded-md bg-gray-100 px-3 py-2 font-mono text-gray-600 break-all">
-                {message.result.sql}
+                {message.result.intent.sql}
               </div>
               <div className="flex flex-wrap gap-x-6 gap-y-1">
                 <span>
-                  <span className="font-medium text-gray-500">Chart:</span> {message.result.chart_type}
+                  <span className="font-medium text-gray-500">Chart:</span> {message.result.intent.chart_type}
                 </span>
                 <span>
-                  <span className="font-medium text-gray-500">X:</span> {message.result.x_column}
+                  <span className="font-medium text-gray-500">X:</span> {message.result.intent.x_column}
                 </span>
                 <span>
-                  <span className="font-medium text-gray-500">Y:</span> {message.result.y_columns.join(', ')}
+                  <span className="font-medium text-gray-500">Y:</span>{' '}
+                  {message.result.intent.y_columns?.join(', ') ?? message.result.intent.y_column}
                 </span>
                 {message.duration !== undefined && (
                   <span>
@@ -122,7 +120,6 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         )}
       </div>
 
-      {/* user avatar — only shown on user messages */}
       {!isAssistant && (
         <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-2xl bg-gray-200 text-gray-700 shadow-sm">
           <User2 className="h-5 w-5" />
@@ -181,7 +178,6 @@ export default function InsightsPage() {
     setIsThinking(true)
 
     try {
-      // Track wall-clock time so the user can see how long the local LLM took.
       const start = performance.now()
       const result = await submitQuery(trimmed)
       const duration = (performance.now() - start) / 1000
@@ -280,7 +276,6 @@ export default function InsightsPage() {
             onSubmit={handleSubmit}
             className="relative rounded-[30px] bg-white p-3 shadow-[0_18px_35px_rgba(15,23,42,0.07)] ring-1 ring-gray-200"
           >
-            {/* drop-up prompt menu — only shown after the first message */}
             {messages.length > 0 && dropupOpen && (
               <div className="absolute bottom-full left-0 mb-2 w-full rounded-[20px] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.12)] ring-1 ring-gray-200 overflow-hidden">
                 {starterPrompts.map(({ label, prompt }) => (
@@ -307,7 +302,6 @@ export default function InsightsPage() {
                 className="max-h-40 min-h-[52px] flex-1 resize-none border-0 bg-transparent px-3 py-3 text-sm text-gray-700 placeholder:text-gray-400 focus:outline-none focus:ring-0"
               />
 
-              {/* drop-up toggle button — only shown after the first message */}
               {messages.length > 0 && (
                 <button
                   type="button"
