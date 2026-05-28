@@ -15,7 +15,16 @@ export default defineConfig({
       '/graphs' : 'http://localhost:8000',
       '/health' : 'http://localhost:8000',
       '/events' : 'http://localhost:8000',
-      '/query' : 'http://localhost:8000',
+      '/query': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        // Disable response buffering so SSE progress events reach the browser immediately
+        configure: (proxy) => {
+          proxy.on('proxyRes', (proxyRes) => {
+            proxyRes.headers['x-accel-buffering'] = 'no'
+          })
+        },
+      },
     },
   },
 })

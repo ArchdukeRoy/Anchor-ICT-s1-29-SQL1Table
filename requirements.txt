@@ -5,3 +5,8 @@ pandas
 requests
 networkx
 httpx
+matplotlib
+torch
+diffusers
+transformers
+accelerate

@@ -3,14 +3,18 @@
 # APScheduler runs the GDELT fetch every 15 minutes inside this process.
 # Created, reviewed, tested, and commented by Jesse Ly.
 
+import json
 import logging
 import os
+import queue
 import sys
+import threading
 from contextlib import asynccontextmanager
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 # ---------------------------------------------------------------------------
@@ -18,7 +22,9 @@ from pydantic import BaseModel
 # ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
+from backend.chart_renderer import render_chart
 from backend.config.event_config import DEFAULT_EVENT, list_events
+from backend.image_gen.image_gen import generate_image
 from backend.db.db import (
     delete_graph,
     get_actor_frequency,
@@ -38,7 +44,7 @@ from backend.db.db import (
     update_graph_visibility,
 )
 from backend.ingestion.fetcher import run_fetch
-from backend.llm.llm import call_llm
+from backend.llm.llm import call_llm, generate_chart_description
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -325,23 +331,15 @@ def graph_ratings(graph_id: int) -> dict:
 # ---------------------------------------------------------------------------
 
 @app.post("/query", tags=["LLM"])
-def llm_query(body: LLMQueryRequest) -> dict:
+def llm_query(body: LLMQueryRequest) -> StreamingResponse:
     """
-    Accept a plain-English query, ask the LLM to generate a SQL query and
-    chart spec, execute the SQL against the events table, and return the
-    results with the chart spec so the frontend can render the graph.
+    Streams progress events (SSE) as each stage completes, then sends the
+    final result as the last event.
 
-    Response shape:
-        {
-            "query":      <original user query>,
-            "event_name": <event name>,
-            "sql":        <generated SELECT statement>,
-            "chart_type": "line" | "bar" | "scatter" | "table",
-            "x_column":   <column name for x-axis>,
-            "y_column":   <column name for y-axis>,
-            "title":      <chart title>,
-            "data":       [ { col: val, ... }, ... ]
-        }
+    Event shape:  data: <json>\\n\\n
+    Stages: sql → query → description → image (with progress 0-100) → done
+    Error:  data: {"stage": "error", "message": "..."}
+    Done:   data: {"stage": "done", "result": { query, event_name, intent, image }}
     """
     query = body.query.strip()
     if not query:
@@ -350,37 +348,114 @@ def llm_query(body: LLMQueryRequest) -> dict:
     event_name = body.event_name or DEFAULT_EVENT
     _validate_event(event_name)
 
-    try:
-        spec = call_llm(query)
-    except (ConnectionError, ValueError) as e:
-        logger.error(f"[llm] LLM call failed: {e}")
-        raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        logger.error(f"[llm] Unexpected LLM error: {e}")
-        raise HTTPException(status_code=503, detail="LLM service unavailable. Please try again shortly.")
+    def _sse(payload: dict) -> str:
+        return f"data: {json.dumps(payload)}\n\n"
 
-    try:
-        data = run_safe_query(spec["sql"])
-    except Exception as e:
-        logger.error(f"[query] SQL execution failed: {e}")
-        raise HTTPException(status_code=500, detail=f"Query execution failed: {e}")
+    def event_stream():
+        # Step 1: LLM generates SQL + title
+        yield _sse({"stage": "sql", "message": "Generating SQL query…"})
+        try:
+            spec = call_llm(query)
+        except Exception as e:
+            logger.error(f"[llm] LLM call failed: {e}")
+            yield _sse({"stage": "error", "message": str(e)})
+            return
 
-    # Normalise to always return y_columns as an array so the frontend has one shape to handle.
-    if "y_columns" in spec:
-        y_columns = spec["y_columns"]
-    else:
-        y_columns = [spec["y_column"]]
+        # Step 2: Execute SQL
+        yield _sse({"stage": "query", "message": "Running query…"})
+        try:
+            data = run_safe_query(spec["sql"])
+        except Exception as e:
+            logger.error(f"[query] SQL execution failed: {e}")
+            yield _sse({"stage": "error", "message": f"Query execution failed: {e}"})
+            return
 
-    return {
-        "query":      query,
-        "event_name": event_name,
-        "sql":        spec["sql"],
-        "chart_type": spec["chart_type"],
-        "x_column":   spec["x_column"],
-        "y_columns":  y_columns,
-        "title":      spec["title"],
-        "data":       data,
-    }
+        # Step 3: LLM generates a detailed visual description for Stable Diffusion
+        yield _sse({"stage": "description", "message": "Describing chart for image generation…"})
+        try:
+            description = generate_chart_description(query, spec["title"], data)
+        except Exception as e:
+            logger.warning(f"[llm] Description generation failed, using fallback: {e}")
+            description = f"A professional data visualization chart titled '{spec['title']}'. White background, clean grid lines, labeled axes."
+
+        # Step 4: Stable Diffusion generates the chart image (streamed progress)
+        yield _sse({"stage": "image", "message": "Generating image…", "progress": 0})
+
+        q: queue.Queue = queue.Queue()
+
+        def run_sd():
+            try:
+                result = generate_image(description, progress_queue=q)
+                q.put(("done", result))
+            except Exception as exc:
+                q.put(("error", str(exc)))
+
+        t = threading.Thread(target=run_sd, daemon=True)
+        t.start()
+
+        image = None
+        while True:
+            msg_type, value = q.get()
+            if msg_type == "progress":
+                yield _sse({"stage": "image", "message": "Generating image…", "progress": value})
+            elif msg_type == "done":
+                image = value
+                break
+            elif msg_type == "error":
+                logger.error(f"[image_gen] Image generation failed: {value}")
+                yield _sse({"stage": "error", "message": f"Image generation failed: {value}"})
+                return
+
+        t.join()
+
+        yield _sse({
+            "stage": "done",
+            "result": {
+                "query":      query,
+                "event_name": event_name,
+                "intent": {
+                    "sql":         spec["sql"],
+                    "title":       spec["title"],
+                    "description": description,
+                },
+                "image": image,
+            },
+        })
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dashboard chart image endpoints
+# ---------------------------------------------------------------------------
+
+@app.get("/signals/{event_name}/event-volume/chart", tags=["Charts"])
+def event_volume_chart(
+    event_name: str,
+    period_type: str = Query(default="daily", pattern="^(daily|weekly)$"),
+) -> dict:
+    """Return a matplotlib PNG of event volume over time as a base64 string."""
+    _validate_event(event_name)
+    rows = get_event_volume(event_name, period_type=period_type)
+    image = render_chart(rows, "line", "period", "event_count", f"Event Volume ({period_type})")
+    return {"image": image}
+
+
+@app.get("/signals/{event_name}/event-type/chart", tags=["Charts"])
+def event_type_chart(event_name: str) -> dict:
+    """Return a matplotlib PNG of event counts by CAMEO type as a base64 string."""
+    _validate_event(event_name)
+    rows = get_event_type(event_name)
+    image = render_chart(rows, "bar", "cameo_description", "event_count", "Events by Type")
+    return {"image": image}
 
 
 # ---------------------------------------------------------------------------

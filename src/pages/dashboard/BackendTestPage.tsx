@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import Plot from 'react-plotly.js'
 import {
   Activity,
   Users,
@@ -18,7 +17,7 @@ import {
   XCircle,
   Terminal,
 } from 'lucide-react'
-import { EventTypePoint, EventVolumePoint, PeriodType } from '@/lib/types'
+import { PeriodType } from '@/lib/types'
 
 // Types
 
@@ -29,74 +28,10 @@ interface TestResult {
   data?: unknown
   error?: string
   duration?: number
-  chartType?: 'event_volume' | 'event_type'
-  periodType?: PeriodType
+  chartImage?: string
 }
 
-// Inline Charts
-
-function EventVolumeChartInline({ data, periodType }: { data: EventVolumePoint[]; periodType: PeriodType }) {
-  const xValues = data.map((d) => d.period)
-  const yValues = data.map((d) => d.event_count)
-  const formattedX = xValues.map((label) => {
-    if (periodType === 'weekly') {
-      const [year, week] = label.split('-W')
-      return `W${parseInt(week)} '${year.slice(2)}`
-    }
-    return label
-  })
-  return (
-    <Plot
-      data={[{
-        x: formattedX, y: yValues, type: 'scatter', mode: 'lines', name: 'Event Count',
-        line: { color: '#4c6ef5', width: 2.5, shape: 'spline', smoothing: 1.3 },
-        fill: 'tozeroy', fillcolor: 'rgba(76, 110, 245, 0.08)',
-        hovertemplate: '%{x}<br>Events: %{y}<extra></extra>',
-      }]}
-      layout={{
-        autosize: true, margin: { t: 10, r: 32, b: 80, l: 48 },
-        paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
-        font: { family: 'Inter, system-ui, sans-serif', size: 12, color: '#6b7280' },
-        xaxis: { showgrid: false, zeroline: false, tickfont: { size: 11, color: '#9ca3af' }, showline: false, ticklabelstandoff: 10 },
-        yaxis: { showgrid: true, gridcolor: 'rgba(243,244,246,0.8)', zeroline: false, tickfont: { size: 11, color: '#9ca3af' }, title: { text: 'Event Count', font: { size: 11, color: '#9ca3af' }, standoff: 20 } },
-        showlegend: false, hovermode: 'x unified',
-      }}
-      config={{ responsive: true, displayModeBar: false }}
-      useResizeHandler
-      style={{ width: '100%', height: '240px' }}
-    />
-  )
-}
-
-function EventTypeChartInline({ data }: { data: EventTypePoint[] }) {
-  const sorted = [...data].sort((a, b) => a.event_count - b.event_count)
-  const labels = sorted.map((d) => `${d.cameo_root} - ${d.cameo_description}`)
-  const values = sorted.map((d) => d.event_count)
-  return (
-    <Plot
-      data={[{
-        x: values, y: labels, type: 'bar', orientation: 'h', name: 'Events',
-        marker: { color: values.map((_, i) => `rgba(76, 110, 245, ${0.4 + (i / (values.length - 1)) * 0.6})`) },
-        hovertemplate: '<b>%{y}</b><br>Events: <b>%{x}</b><extra></extra>',
-        text: values.map(String), textposition: 'outside', textfont: { size: 11, color: '#6b7280' },
-      }]}
-      layout={{
-        autosize: true, margin: { t: 10, r: 24, b: 40, l: 160 },
-        paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
-        font: { family: 'Inter, system-ui, sans-serif', size: 12, color: '#6b7280' },
-        bargap: 0.4,
-        xaxis: { showgrid: true, gridcolor: 'rgba(243,244,246,0.8)', zeroline: false, tickfont: { size: 11, color: '#9ca3af' }, showline: false, range: [0, Math.max(...values) * 1.15] },
-        yaxis: { showgrid: false, zeroline: false, tickfont: { size: 11, color: '#6b7280' }, ticklabelstandoff: 10 },
-        showlegend: false, hovermode: 'closest',
-      }}
-      config={{ responsive: true, displayModeBar: false }}
-      useResizeHandler
-      style={{ width: '100%', height: '240px' }}
-    />
-  )
-}
-
-// Config 
+// Config
 
 const BASE_URL = 'http://localhost:8000'
 
@@ -150,7 +85,6 @@ function ResultPanel({ result }: { result: TestResult }) {
   if (result.status === 'idle' || result.status === 'loading') return null
 
   const isError = result.status === 'error'
-  const showChart = !isError && result.chartType && Array.isArray(result.data)
 
   return (
     <div
@@ -161,12 +95,12 @@ function ResultPanel({ result }: { result: TestResult }) {
       }`}
     >
       <button
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between px-3 py-2 text-left"
       >
         <span className="flex items-center gap-1.5 font-sans text-xs font-medium text-gray-500">
           <Terminal className="h-3.5 w-3.5" />
-          {isError ? 'Error' : showChart ? 'Chart' : 'Response'}
+          {isError ? 'Error' : result.chartImage ? 'Chart' : 'Response'}
           {result.duration != null && !isError && (
             <span className="ml-1 rounded bg-gray-200 px-1.5 py-0.5 text-gray-500">
               {result.duration}ms
@@ -183,14 +117,13 @@ function ResultPanel({ result }: { result: TestResult }) {
         <div className="border-t border-gray-200">
           {isError ? (
             <pre className="max-h-64 overflow-auto px-3 py-2 text-xs leading-relaxed">{result.error}</pre>
-          ) : showChart ? (
+          ) : result.chartImage ? (
             <div className="bg-white px-2 py-2 rounded-b-lg">
-              {result.chartType === 'event_volume' && (
-                <EventVolumeChartInline data={result.data as EventVolumePoint[]} periodType={result.periodType ?? 'daily'} />
-              )}
-              {result.chartType === 'event_type' && (
-                <EventTypeChartInline data={result.data as EventTypePoint[]} />
-              )}
+              <img
+                src={`data:image/png;base64,${result.chartImage}`}
+                alt="Chart"
+                className="w-full rounded"
+              />
             </div>
           ) : (
             <pre className="max-h-64 overflow-auto px-3 py-2 text-xs leading-relaxed">
@@ -224,9 +157,7 @@ interface TestCardProps {
 }
 
 function TestCard({ icon, title, description, fields, onRun, accent = 'bg-brand-600' }: TestCardProps) {
-  const init = Object.fromEntries(
-    fields.map(f => [f.key, f.defaultValue ?? ''])
-  )
+  const init = Object.fromEntries(fields.map((f) => [f.key, f.defaultValue ?? '']))
   const [values, setValues] = useState<Record<string, string>>(init)
   const [result, setResult] = useState<TestResult>({ status: 'idle' })
 
@@ -234,12 +165,12 @@ function TestCard({ icon, title, description, fields, onRun, accent = 'bg-brand-
     setResult({ status: 'loading' })
     try {
       const res = await onRun(values)
-      const { data, duration, chartType, periodType } = res as {
-        data: unknown; duration: number
-        chartType?: TestResult['chartType']
-        periodType?: PeriodType
+      const { data, duration, chartImage } = res as {
+        data: unknown
+        duration: number
+        chartImage?: string
       }
-      setResult({ status: 'success', data, duration, chartType, periodType })
+      setResult({ status: 'success', data, duration, chartImage })
     } catch (e) {
       setResult({ status: 'error', error: (e as Error).message })
     }
@@ -261,16 +192,16 @@ function TestCard({ icon, title, description, fields, onRun, accent = 'bg-brand-
       </div>
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        {fields.map(f => (
+        {fields.map((f) => (
           <div key={f.key} className="flex flex-col gap-1">
             <label className="text-xs font-medium text-gray-600">{f.label}</label>
             {f.type === 'select' ? (
               <select
                 value={values[f.key]}
-                onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))}
+                onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                 className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-800 focus:border-brand-400 focus:outline-none focus:ring-1 focus:ring-brand-200"
               >
-                {f.options?.map(o => (
+                {f.options?.map((o) => (
                   <option key={o} value={o}>
                     {o}
                   </option>
@@ -281,7 +212,7 @@ function TestCard({ icon, title, description, fields, onRun, accent = 'bg-brand-
                 type={f.type ?? 'text'}
                 value={values[f.key]}
                 placeholder={f.placeholder}
-                onChange={e => setValues(v => ({ ...v, [f.key]: e.target.value }))}
+                onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
                 className="rounded-md border border-gray-200 px-2.5 py-1.5 text-xs text-gray-800 placeholder-gray-400 focus:border-brand-400 focus:outline-none focus:ring-1 focus:ring-brand-200"
               />
             )}
@@ -330,31 +261,33 @@ export default function BackendTestPage() {
         <TestCard
           icon={<Activity className="h-4 w-4" />}
           title="get_event_volume()"
-          description="Daily or weekly event counts from signals_event_volume."
+          description="Daily or weekly event counts — renders chart via backend matplotlib."
           accent="bg-brand-600"
           fields={[
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'period_type', label: 'period_type', type: 'select', options: ['daily', 'weekly'], defaultValue: 'daily' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
-              `/signals/${v.event_name}/event-volume?period_type=${v.period_type}`
+              `/signals/${v.event_name}/event-volume/chart?period_type=${v.period_type}`
             )
-            return { data, duration, chartType: 'event_volume' as const, periodType: v.period_type as PeriodType }
+            const chartImage = (data as { image: string }).image
+            return { data: null, duration, chartImage }
           }}
         />
 
         <TestCard
           icon={<Hash className="h-4 w-4" />}
           title="get_event_type()"
-          description="Event counts grouped by CAMEO root code from signals_event_type."
+          description="Event counts by CAMEO root code — renders chart via backend matplotlib."
           accent="bg-violet-600"
           fields={[
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
           ]}
-          onRun={async v => {
-            const { data, duration } = await callApi(`/signals/${v.event_name}/event-type`)
-            return { data, duration, chartType: 'event_type' as const }
+          onRun={async (v) => {
+            const { data, duration } = await callApi(`/signals/${v.event_name}/event-type/chart`)
+            const chartImage = (data as { image: string }).image
+            return { data: null, duration, chartImage }
           }}
         />
 
@@ -367,7 +300,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'limit', label: 'limit', type: 'number', placeholder: '10', defaultValue: '10' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/signals/${v.event_name}/actor-frequency?limit=${v.limit}`
             )
@@ -384,7 +317,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'limit', label: 'limit', type: 'number', placeholder: '10', defaultValue: '10' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/signals/${v.event_name}/location-frequency?limit=${v.limit}`
             )
@@ -401,7 +334,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'period_type', label: 'period_type', type: 'select', options: ['weekly', 'daily'], defaultValue: 'weekly' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/signals/${v.event_name}/tone-over-time?period_type=${v.period_type}`
             )
@@ -418,7 +351,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'period_type', label: 'period_type', type: 'select', options: ['daily', 'weekly'], defaultValue: 'daily' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/signals/${v.event_name}/media-attention?period_type=${v.period_type}`
             )
@@ -435,7 +368,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'min_edge_weight', label: 'min_edge_weight', type: 'number', placeholder: '1', defaultValue: '1' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/signals/${v.event_name}/actor-location-graph?min_edge_weight=${v.min_edge_weight}`
             )
@@ -454,7 +387,7 @@ export default function BackendTestPage() {
           fields={[
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(`/dashboard/${v.event_name}/summary`)
             return { data, duration }
           }}
@@ -469,7 +402,7 @@ export default function BackendTestPage() {
             { key: 'event_name', label: 'event_name', placeholder: 'e.g. sudan_2023', defaultValue: 'sudan_2023' },
             { key: 'limit', label: 'limit', type: 'number', placeholder: '20', defaultValue: '20' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/dashboard/${v.event_name}/recent-events?limit=${v.limit}`
             )
@@ -495,7 +428,7 @@ export default function BackendTestPage() {
               defaultValue: 'false',
             },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(
               `/graphs/${v.event_name}?include_hidden=${v.include_hidden}`
             )
@@ -514,7 +447,7 @@ export default function BackendTestPage() {
             { key: 'intent_json', label: 'intent_json (JSON string)', placeholder: '{"type":"actor_frequency"}', defaultValue: '{"type":"actor_frequency"}' },
             { key: 'label', label: 'label (optional)', placeholder: 'My graph' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(`/graphs/${v.event_name}`, 'POST', {
               query_text: v.query_text,
               intent_json: v.intent_json,
@@ -533,7 +466,7 @@ export default function BackendTestPage() {
             { key: 'graph_id', label: 'graph_id', type: 'number', placeholder: '1', defaultValue: '1' },
             { key: 'visible', label: 'visible', type: 'select', options: ['true', 'false'], defaultValue: 'true' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(`/graphs/${v.graph_id}/visibility`, 'PATCH', {
               graph_id: Number(v.graph_id),
               visible: v.visible === 'true',
@@ -550,7 +483,7 @@ export default function BackendTestPage() {
           fields={[
             { key: 'graph_id', label: 'graph_id', type: 'number', placeholder: '1', defaultValue: '1' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(`/graphs/${v.graph_id}`, 'DELETE', {
               graph_id: Number(v.graph_id),
             })
@@ -570,7 +503,7 @@ export default function BackendTestPage() {
             { key: 'saved_graph_id', label: 'saved_graph_id', type: 'number', placeholder: '1', defaultValue: '1' },
             { key: 'rating', label: 'rating', type: 'select', options: ['1', '-1'], defaultValue: '1' },
           ]}
-          onRun={async v => {
+          onRun={async (v) => {
             const { data, duration } = await callApi(`/graphs/${v.saved_graph_id}/rate`, 'POST', {
               saved_graph_id: Number(v.saved_graph_id),
               rating: Number(v.rating),
@@ -587,10 +520,8 @@ export default function BackendTestPage() {
           fields={[
             { key: 'saved_graph_id', label: 'saved_graph_id', type: 'number', placeholder: '1', defaultValue: '1' },
           ]}
-          onRun={async v => {
-            const { data, duration } = await callApi(
-              `/graphs/${v.saved_graph_id}/ratings`
-            )
+          onRun={async (v) => {
+            const { data, duration } = await callApi(`/graphs/${v.saved_graph_id}/ratings`)
             return { data, duration }
           }}
         />
