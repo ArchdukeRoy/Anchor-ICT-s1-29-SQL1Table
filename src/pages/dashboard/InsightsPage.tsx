@@ -35,6 +35,8 @@ const starterPrompts = [
   { label: 'table',        prompt: 'Show me the most recent events.' },
 ]
 
+// Sends the plain-English prompt to the backend, which passes it to the local
+// LLM, gets back a SQL+chart spec, executes the SQL, and returns data + spec.
 async function submitQuery(promptText: string): Promise<QueryResponse> {
   const response = await fetch('/query', {
     method: 'POST',
@@ -84,6 +86,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         </p>
         {message.content && <div className="whitespace-pre-wrap">{message.content}</div>}
 
+        {/* Render the chart and metadata returned by the LLM+SQL pipeline */}
         {isAssistant && message.result && (
           <>
             <QueryResultChart
@@ -178,6 +181,7 @@ export default function InsightsPage() {
     setIsThinking(true)
 
     try {
+      // Track wall-clock time so the user can see how long the local LLM took.
       const start = performance.now()
       const result = await submitQuery(trimmed)
       const duration = (performance.now() - start) / 1000

@@ -37,6 +37,8 @@ Columns:
   source_url        TEXT
 """
 
+# The system prompt teaches the model the schema, chart vocabulary, and SQL dialect
+# so every response is a ready-to-execute JSON spec rather than a prose explanation.
 SYSTEM_PROMPT = f"""You are a data analyst for a conflict dashboard. Return a JSON object describing a chart query against this SQLite table:
 {_EVENTS_SCHEMA}
 Chart types: "line" (single series over time), "multi-line" (multiple series over time), "bar" (ranking), "grouped-bar" (compare categories), "stacked-area" (composition over time), "scatter" (two numeric axes), "table" (raw rows).
@@ -62,6 +64,8 @@ VALID_CHART_TYPES = {"line", "multi-line", "bar", "grouped-bar", "stacked-area",
 _SINGLE_SERIES_TYPES = {"line", "bar", "scatter", "table"}
 _MULTI_SERIES_TYPES  = {"multi-line", "grouped-bar", "stacked-area"}
 
+# Keyword blacklist prevents the LLM from accidentally emitting destructive or
+# schema-inspection SQL even though _validate_spec already requires a SELECT.
 _FORBIDDEN_KEYWORDS = {
     "drop", "delete", "insert", "update", "create", "alter",
     "attach", "detach", "pragma", "execute", "exec",
@@ -107,6 +111,8 @@ def _call_ollama(query: str) -> str:
             {"role": "user", "content": query},
         ],
         "stream": False,
+        # format: "json" constrains the model's token sampler to valid JSON,
+        # reducing parse failures even when the model is uncertain.
         "format": "json",
         "options": {
             "num_ctx": 4096,
@@ -134,6 +140,8 @@ def _call_ollama(query: str) -> str:
 
 def _parse_response(raw: str) -> dict:
     cleaned = raw.strip()
+    # Some models wrap JSON in markdown fences (```json ... ```) even when
+    # format=json is set, so strip fences before parsing.
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()
         cleaned = "\n".join(

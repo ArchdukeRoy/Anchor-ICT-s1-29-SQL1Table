@@ -90,6 +90,8 @@ function LineChart({
           name: yCol,
           line: { color: PALETTE[i % PALETTE.length], width: 2.5 },
           marker: { color: PALETTE[i % PALETTE.length], size: 5 },
+          // Area fill is only applied for single-series lines; overlapping
+          // fills on multi-series charts make the data harder to read.
           ...(yColumns.length === 1
             ? { fill: 'tozeroy' as const, fillcolor: 'rgba(76, 110, 245, 0.08)' }
             : {}),
@@ -138,8 +140,11 @@ function BarChart({
 }) {
   if (rows.length === 0) return <EmptyState />
 
+  // Plotly renders horizontal bars bottom-to-top, so sorting ascending here
+  // makes the highest-value bar appear at the top of the chart visually.
   const sorted = [...rows].sort((a, b) => Number(a[yColumn] ?? 0) - Number(b[yColumn] ?? 0))
   const fullLabels = sorted.map((row) => formatValue(row[xColumn]))
+  // Scale height by bar count so labels don't overlap on large result sets.
   const height = Math.max(360, sorted.length * 28)
 
   return (
@@ -261,6 +266,7 @@ function StackedAreaChart({
           name: yCol,
           type: 'scatter' as const,
           mode: 'lines' as const,
+          // stackgroup: 'one' tells Plotly to sum traces vertically into stacked areas.
           stackgroup: 'one',
           line: { color: PALETTE[i % PALETTE.length], width: 1.5 },
           hovertemplate: `%{x}<br>${yCol}: %{y}<extra></extra>`,
@@ -353,6 +359,9 @@ function ScatterChart({
   )
 }
 
+// Dispatches to the correct Plotly chart component based on the chart_type
+// returned by the LLM. The chart_type and column names come directly from the
+// LLM spec; the data rows come from executing the generated SQL.
 export default function QueryResultChart({
   chartType,
   xColumn,
